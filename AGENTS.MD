@@ -53,10 +53,11 @@ Wichtige Arbeitsregel:
 Keine großen Umbauten mehr ohne zuerst Stabilität zu prüfen. Erst kleine, nachvollziehbare Änderungen machen. Nach jeder Änderung Pine-spezifisch auf undeclared identifiers, vollständige Datei, vorhandene plots/alerts und Endmarker prüfen.
 
 Wenn neue Optimierungen gemacht werden:
-1. Original/aktuellen funktionierenden Stand nicht überschreiben.
-2. Neue Datei in `outputs/` erstellen.
-3. Nur eine Logikgruppe pro Iteration ändern.
-4. Keine asset-spezifischen BTC/XAU-Spezialregeln einbauen, bevor sie separat getestet wurden.
-5. Fokus: Richtungsstabilität, weniger falsche Gegenbewegungs-Signale, klare Long/Short-Bias-Filter.
+1. Original-Rollback-Dateien nicht überschreiben.
+2. Script-Änderungen immer in der zuständigen bestehenden `.pine` Datei machen; nicht bei jeder Änderung eine neue `.pine` Datei oder neue `outputs/` Version erstellen.
+3. Neue `.pine` Dateien nur erstellen, wenn der Nutzer es ausdrücklich verlangt oder vorher klar begründet und abgestimmt wurde.
+4. Nur eine Logikgruppe pro Iteration ändern.
+5. Keine asset-spezifischen BTC/XAU-Spezialregeln einbauen, bevor sie separat getestet wurden.
+6. Fokus: Richtungsstabilität, weniger falsche Gegenbewegungs-Signale, klare Long/Short-Bias-Filter.
 
 Der Nutzer möchte einen verlässlichen Indikator für BTC und Gold, keine überoptimierte experimentelle Version.
