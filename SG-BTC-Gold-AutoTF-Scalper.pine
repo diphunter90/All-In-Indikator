@@ -1,0 +1,937 @@
+//@version=6
+indicator("SG BTC/Gold AutoTF Scalper CLEAN Directional", overlay=true, max_labels_count=500, max_boxes_count=160, dynamic_requests=true)
+plot(close, title="Output Guard", display=display.none)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// AUTO TIMEFRAME PROFIL
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+groupAuto = "Auto-Timeframe-Profil"
+useAutoProfile = input.bool(true, "Auto-Timeframe-Profil verwenden", group=groupAuto)
+assetProfileInput = input.string("Auto", "Marktprofil", options=["Auto", "BTC", "Gold", "Universal"], group=groupAuto)
+
+tfSec = timeframe.in_seconds(timeframe.period)
+symbolKey = syminfo.tickerid + ":" + syminfo.ticker
+
+autoIsBTC = str.contains(symbolKey, "BTC")
+autoIsGold = str.contains(symbolKey, "XAU") or str.contains(symbolKey, "GOLD") or str.contains(symbolKey, "GC1!") or str.contains(symbolKey, "MGC")
+
+assetProfile =
+     assetProfileInput == "Auto" ? autoIsBTC ? "BTC" : autoIsGold ? "Gold" : "Universal" :
+     assetProfileInput
+
+isBTC = assetProfile == "BTC"
+isGold = assetProfile == "Gold"
+
+isScalpFast = tfSec <= 180
+isScalpMid  = tfSec > 180 and tfSec <= 900
+isIntraday  = tfSec > 900 and tfSec <= 3600
+isSwing4h   = tfSec > 3600 and tfSec <= 14400
+isDaily     = tfSec > 14400 and tfSec <= 86400
+isWeekly    = tfSec > 86400
+
+tfProfileName =
+     isScalpFast ? "Scalp Fast" :
+     isScalpMid  ? "Scalp Mid" :
+     isIntraday  ? "Intraday / 1H" :
+     isSwing4h   ? "Swing / 4H" :
+     isDaily     ? "Daily" :
+     "Weekly+"
+
+profileName = assetProfile + " / " + tfProfileName
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// MANUELLE INPUTS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+groupCore = "Signal-Logik manuell"
+mfiLenInput      = input.int(14, "MFI Länge", minval=2, group=groupCore)
+rsiLenInput      = input.int(14, "RSI Länge", minval=2, group=groupCore)
+mfiOSInput       = input.float(25.0, "MFI Oversold Long", minval=1, maxval=50, group=groupCore)
+mfiOBInput       = input.float(75.0, "MFI Overbought Short", minval=50, maxval=99, group=groupCore)
+rsiLongMaxInput  = input.float(48.0, "RSI Long max.", minval=1, maxval=60, group=groupCore)
+rsiShortMinInput = input.float(52.0, "RSI Short min.", minval=40, maxval=99, group=groupCore)
+minScoreInput    = input.int(5, "Min. Score für Signal", minval=2, maxval=10, group=groupCore)
+cooldownInput    = input.int(8, "Cooldown Bars nach Signal", minval=0, group=groupCore)
+
+groupTrend = "Trend & Higher Timeframe manuell"
+emaFastLenInput = input.int(21, "EMA schnell", minval=1, group=groupTrend)
+emaSlowLenInput = input.int(55, "EMA langsam", minval=1, group=groupTrend)
+htfTfInput      = input.timeframe("15", "Higher Timeframe Bias manuell", group=groupTrend)
+htfEmaLenInput  = input.int(55, "HTF EMA Länge", minval=1, group=groupTrend)
+biasMode        = input.string("Strict", "Bias Filter", options=["Off", "Soft", "Strict"], group=groupTrend)
+useConfirmedHTF = input.bool(true, "HTF nur geschlossene Kerzen verwenden", group=groupTrend)
+
+groupVWAP = "VWAP Reversal manuell"
+vwapDevLenInput   = input.int(50, "VWAP Band StDev Länge", minval=5, group=groupVWAP)
+vwapDevMultInput  = input.float(1.2, "VWAP Band Multiplikator", minval=0.1, step=0.1, group=groupVWAP)
+
+groupVol = "Volumen manuell"
+volLenInput   = input.int(20, "Volumen SMA Länge", minval=1, group=groupVol)
+volMultInput  = input.float(1.25, "Volumen-Spike Faktor", minval=0.1, step=0.05, group=groupVol)
+
+groupMoneyflow = "Moneyflow"
+showMoneyflowBg     = input.bool(true, "Moneyflow Hintergrund färben", group=groupMoneyflow)
+showMoneyflowMarks  = input.bool(true, "Moneyflow Marker anzeigen", group=groupMoneyflow)
+cmfLenInput         = input.int(20, "CMF Länge", minval=2, group=groupMoneyflow)
+cmfThresholdInput   = input.float(0.05, "CMF Schwelle", minval=0.0, step=0.01, group=groupMoneyflow)
+obvSmoothLenInput   = input.int(14, "OBV Glättung", minval=2, group=groupMoneyflow)
+moneyflowBoostScore = input.bool(true, "Moneyflow zum Long/Short Score hinzufügen", group=groupMoneyflow)
+
+groupVector = "Vektor-Kerzen manuell"
+showVectorCandles = input.bool(true, "Vektor-Kerzen lila färben", group=groupVector)
+vectorVolMultInput = input.float(1.8, "Vektor Volumen-Faktor", minval=1.0, step=0.1, group=groupVector)
+vectorAtrMultInput = input.float(0.8, "Mindest-Spanne in ATR", minval=0.1, step=0.1, group=groupVector)
+vectorBodyMinInput = input.float(0.45, "Mindest-Körperanteil", minval=0.1, maxval=1.0, step=0.05, group=groupVector)
+showVectorMarks    = input.bool(false, "Zusätzlich kleines V markieren", group=groupVector)
+
+groupDiv = "Divergenzen manuell"
+useDiv      = input.bool(true, "MFI Divergenzen nutzen", group=groupDiv)
+pivotLInput = input.int(3, "Pivot Links", minval=1, maxval=10, group=groupDiv)
+pivotRInput = input.int(3, "Pivot Rechts", minval=1, maxval=10, group=groupDiv)
+
+groupRisk = "ATR Risk-Level manuell"
+atrLenInput  = input.int(14, "ATR Länge", minval=1, group=groupRisk)
+slMultInput  = input.float(1.2, "Stop ATR Multiplikator", minval=0.1, step=0.1, group=groupRisk)
+tp1MultInput = input.float(1.0, "TP1 ATR Multiplikator", minval=0.1, step=0.1, group=groupRisk)
+tp2MultInput = input.float(1.8, "TP2 ATR Multiplikator", minval=0.1, step=0.1, group=groupRisk)
+riskFromQualityEntries = input.bool(true, "Risk-Level nur bei A/B Entries setzen", group=groupRisk)
+
+groupSR = "Support & Resistance Zonen"
+showSRZones       = input.bool(true, "Support/Resistance-Zonen anzeigen", group=groupSR)
+srMaxZonesInput   = input.int(8, "Max. Zonen je Seite", minval=1, maxval=25, group=groupSR)
+srAtrMultInput    = input.float(0.45, "Zonen-Breite ATR Faktor", minval=0.05, step=0.05, group=groupSR)
+srTouchBufferInput = input.float(0.15, "Touch-Puffer ATR Faktor", minval=0.0, maxval=1.0, step=0.05, group=groupSR)
+srExtendBarsInput = input.int(150, "Zonen nach rechts verlängern", minval=20, maxval=1000, group=groupSR)
+deleteBrokenZones = input.bool(true, "Gebrochene Zonen ausblenden", group=groupSR)
+showSRLabels      = input.bool(true, "S/R Labels anzeigen", group=groupSR)
+
+groupEntry = "Entry Qualität"
+showEntryQuality = input.bool(true, "Gute Einstiege markieren", group=groupEntry)
+entryMode = input.string("Balanced", "Entry Filter", options=["Aggressive", "Balanced", "Conservative"], group=groupEntry)
+showOnlyBestEntries = input.bool(false, "Nur A-Entries anzeigen", group=groupEntry)
+entryBoostFromVector = input.bool(true, "Vektor-Kerzen für Entry-Qualität werten", group=groupEntry)
+entryBlockAgainstZone = input.bool(true, "Long in Resistance / Short in Support vermeiden", group=groupEntry)
+useTriggerFilter = input.bool(true, "Entry nur mit Kerzen-/Struktur-Trigger", group=groupEntry)
+triggerLookbackInput = input.int(5, "Strukturbruch Lookback", minval=2, maxval=50, group=groupEntry)
+
+groupSafety = "Sicherheitsfilter"
+useRegimeFilter = input.bool(true, "ADX-Marktregime filtern", group=groupSafety)
+adxLenInput = input.int(14, "ADX Länge", minval=2, group=groupSafety)
+adxMinInput = input.float(16.0, "Min. ADX", minval=1.0, maxval=60.0, step=0.5, group=groupSafety)
+useVolatilityFilter = input.bool(true, "Mindestvolatilität filtern", group=groupSafety)
+atrPctMinInput = input.float(0.04, "Min. ATR % vom Preis", minval=0.0, maxval=5.0, step=0.01, group=groupSafety)
+useSessionFilter = input.bool(false, "Nur Session handeln", group=groupSafety)
+tradeSession = input.session("0700-2200", "Handels-Session", group=groupSafety)
+
+groupMacro = "Externe Kontextdaten"
+useMacroContext = input.bool(false, "DXY/US10Y Kontext verwenden", group=groupMacro)
+macroMode = input.string("Score", "Kontext-Modus", options=["Score", "Filter"], group=groupMacro)
+macroSymbol1 = input.symbol("TVC:DXY", "Kontext 1: DXY", group=groupMacro)
+macroSymbol2 = input.symbol("TVC:US10Y", "Kontext 2: US10Y", group=groupMacro)
+macroTfInput = input.timeframe("60", "Kontext-Timeframe manuell", group=groupMacro)
+macroEmaLenInput = input.int(55, "Kontext EMA Länge", minval=1, group=groupMacro)
+macroMinConfirmInput = input.int(1, "Min. Kontext-Bestätigungen", minval=1, maxval=2, group=groupMacro)
+
+groupView = "Anzeige"
+showEMAs       = input.bool(true, "EMAs anzeigen", group=groupView)
+showLabels     = input.bool(true, "Normale Long/Short Labels anzeigen", group=groupView)
+showRiskLines  = input.bool(true, "Entry/SL/TP Linien anzeigen", group=groupView)
+showTable      = input.bool(true, "Score-Tabelle anzeigen", group=groupView)
+showLineNames  = input.bool(true, "Linien-Beschriftungen anzeigen", group=groupView)
+showDiagnostics = input.bool(false, "Diagnose sichtbar anzeigen", group=groupView)
+labelOffset    = input.int(3, "Label Abstand nach rechts", minval=1, maxval=30, group=groupView)
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// EFFEKTIVE AUTO-WERTE
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+mfiLen = useAutoProfile ? isScalpFast ? 10 : isScalpMid ? 14 : isIntraday ? 14 : isSwing4h ? 14 : isDaily ? 21 : 21 : mfiLenInput
+rsiLen = useAutoProfile ? isScalpFast ? 10 : isScalpMid ? 14 : isIntraday ? 14 : isSwing4h ? 14 : isDaily ? 21 : 21 : rsiLenInput
+
+mfiOS = useAutoProfile ? isScalpFast ? 22.0 : isScalpMid ? 25.0 : isIntraday ? 28.0 : isSwing4h ? 30.0 : isDaily ? 30.0 : 32.0 : mfiOSInput
+mfiOB = useAutoProfile ? isScalpFast ? 78.0 : isScalpMid ? 75.0 : isIntraday ? 72.0 : isSwing4h ? 70.0 : isDaily ? 70.0 : 68.0 : mfiOBInput
+
+rsiLongMax = useAutoProfile ? isScalpFast ? 50.0 : isScalpMid ? 48.0 : isIntraday ? 50.0 : isSwing4h ? 50.0 : isDaily ? 52.0 : 52.0 : rsiLongMaxInput
+rsiShortMin = useAutoProfile ? isScalpFast ? 50.0 : isScalpMid ? 52.0 : isIntraday ? 50.0 : isSwing4h ? 50.0 : isDaily ? 48.0 : 48.0 : rsiShortMinInput
+
+minScore = useAutoProfile ? isScalpFast ? 5 : isScalpMid ? 5 : isIntraday ? 5 : isSwing4h ? 5 : isDaily ? 6 : 6 : minScoreInput
+cooldown = useAutoProfile ? isScalpFast ? 10 : isScalpMid ? 8 : isIntraday ? 6 : isSwing4h ? 4 : isDaily ? 3 : 2 : cooldownInput
+
+emaFastLen = useAutoProfile ? isScalpFast ? 9 : isScalpMid ? 21 : isIntraday ? 34 : isSwing4h ? 50 : isDaily ? 50 : 50 : emaFastLenInput
+emaSlowLen = useAutoProfile ? isScalpFast ? 21 : isScalpMid ? 55 : isIntraday ? 89 : isSwing4h ? 100 : isDaily ? 200 : 200 : emaSlowLenInput
+htfEmaLen = useAutoProfile ? isScalpFast ? 55 : isScalpMid ? 55 : isIntraday ? 89 : isSwing4h ? 100 : isDaily ? 200 : 200 : htfEmaLenInput
+
+autoHtfTf =
+     isScalpFast ? "15" :
+     isScalpMid  ? "60" :
+     isIntraday  ? "240" :
+     isSwing4h   ? "D" :
+     isDaily     ? "W" :
+     "M"
+
+htfTf = useAutoProfile ? autoHtfTf : htfTfInput
+
+vwapDevLen = useAutoProfile ? isScalpFast ? 30 : isScalpMid ? 50 : isIntraday ? 100 : isSwing4h ? 150 : isDaily ? 200 : 250 : vwapDevLenInput
+vwapDevMult = useAutoProfile ? isScalpFast ? 1.0 : isScalpMid ? 1.2 : isIntraday ? 1.5 : isSwing4h ? 1.8 : isDaily ? 2.0 : 2.2 : vwapDevMultInput
+
+volLen = useAutoProfile ? isScalpFast ? 20 : isScalpMid ? 20 : isIntraday ? 30 : isSwing4h ? 30 : isDaily ? 40 : 40 : volLenInput
+volMult = useAutoProfile ? isScalpFast ? 1.35 : isScalpMid ? 1.25 : isIntraday ? 1.30 : isSwing4h ? 1.35 : isDaily ? 1.40 : 1.50 : volMultInput
+
+cmfLen = useAutoProfile ? isScalpFast ? 14 : isScalpMid ? 20 : isIntraday ? 20 : isSwing4h ? 21 : isDaily ? 30 : 30 : cmfLenInput
+cmfThreshold = useAutoProfile ? isScalpFast ? 0.04 : isScalpMid ? 0.05 : isIntraday ? 0.05 : isSwing4h ? 0.06 : isDaily ? 0.07 : 0.08 : cmfThresholdInput
+obvSmoothLen = useAutoProfile ? isScalpFast ? 10 : isScalpMid ? 14 : isIntraday ? 14 : isSwing4h ? 21 : isDaily ? 30 : 30 : obvSmoothLenInput
+
+vectorVolMult = useAutoProfile ? isScalpFast ? 2.0 : isScalpMid ? 1.8 : isIntraday ? 1.8 : isSwing4h ? 1.7 : isDaily ? 1.6 : 1.5 : vectorVolMultInput
+vectorAtrMult = useAutoProfile ? isScalpFast ? 0.7 : isScalpMid ? 0.8 : isIntraday ? 0.9 : isSwing4h ? 1.0 : isDaily ? 1.1 : 1.2 : vectorAtrMultInput
+vectorBodyMin = useAutoProfile ? isScalpFast ? 0.45 : isScalpMid ? 0.45 : isIntraday ? 0.45 : isSwing4h ? 0.40 : isDaily ? 0.35 : 0.35 : vectorBodyMinInput
+
+pivotL = useAutoProfile ? isScalpFast ? 2 : isScalpMid ? 3 : isIntraday ? 3 : isSwing4h ? 4 : isDaily ? 5 : 5 : pivotLInput
+pivotR = useAutoProfile ? isScalpFast ? 2 : isScalpMid ? 3 : isIntraday ? 3 : isSwing4h ? 4 : isDaily ? 5 : 5 : pivotRInput
+
+atrLen = useAutoProfile ? isScalpFast ? 10 : isScalpMid ? 14 : isIntraday ? 14 : isSwing4h ? 14 : isDaily ? 21 : 21 : atrLenInput
+slMult = useAutoProfile ? isScalpFast ? 1.1 : isScalpMid ? 1.2 : isIntraday ? 1.3 : isSwing4h ? 1.5 : isDaily ? 1.8 : 2.0 : slMultInput
+tp1Mult = useAutoProfile ? isScalpFast ? 0.9 : isScalpMid ? 1.0 : isIntraday ? 1.1 : isSwing4h ? 1.2 : isDaily ? 1.5 : 1.8 : tp1MultInput
+tp2Mult = useAutoProfile ? isScalpFast ? 1.6 : isScalpMid ? 1.8 : isIntraday ? 2.0 : isSwing4h ? 2.2 : isDaily ? 3.0 : 3.5 : tp2MultInput
+
+assetAtrPctFactor = 1.0
+assetAdxOffset = 0.0
+assetSrFactor = 1.0
+assetTouchFactor = 1.0
+
+srAtrMultBase = useAutoProfile ? isScalpFast ? 0.25 : isScalpMid ? 0.35 : isIntraday ? 0.45 : isSwing4h ? 0.55 : isDaily ? 0.70 : 0.90 : srAtrMultInput
+srAtrMult = srAtrMultBase * assetSrFactor
+srMaxZones = useAutoProfile ? isScalpFast ? 6 : isScalpMid ? 8 : isIntraday ? 8 : isSwing4h ? 10 : isDaily ? 12 : 12 : srMaxZonesInput
+srExtendBars = useAutoProfile ? isScalpFast ? 120 : isScalpMid ? 160 : isIntraday ? 220 : isSwing4h ? 260 : isDaily ? 320 : 420 : srExtendBarsInput
+srTouchBufferBase = useAutoProfile ? isScalpFast ? 0.10 : isScalpMid ? 0.12 : isIntraday ? 0.15 : isSwing4h ? 0.18 : isDaily ? 0.20 : 0.25 : srTouchBufferInput
+srTouchBufferMult = srTouchBufferBase * assetTouchFactor
+
+adxLen = useAutoProfile ? isScalpFast ? 10 : isScalpMid ? 14 : isIntraday ? 14 : isSwing4h ? 14 : isDaily ? 21 : 21 : adxLenInput
+adxMinBase = useAutoProfile ? isScalpFast ? 14.0 : isScalpMid ? 15.0 : isIntraday ? 16.0 : isSwing4h ? 17.0 : isDaily ? 18.0 : 18.0 : adxMinInput
+adxMin = math.max(1.0, adxMinBase + assetAdxOffset)
+atrPctMinBase = useAutoProfile ? isScalpFast ? 0.03 : isScalpMid ? 0.04 : isIntraday ? 0.06 : isSwing4h ? 0.10 : isDaily ? 0.18 : 0.25 : atrPctMinInput
+atrPctMin = atrPctMinBase * assetAtrPctFactor
+
+triggerLookback = useAutoProfile ? isScalpFast ? 3 : isScalpMid ? 5 : isIntraday ? 6 : isSwing4h ? 8 : isDaily ? 10 : 12 : triggerLookbackInput
+macroTf = useAutoProfile ? htfTf : macroTfInput
+macroEmaLen = useAutoProfile ? htfEmaLen : macroEmaLenInput
+macroMinConfirm = macroMinConfirmInput
+
+entryModeAdj =
+     entryMode == "Aggressive" ? -1 :
+     entryMode == "Conservative" ? 1 :
+     0
+
+entryAThreshold = useAutoProfile ?
+     isScalpFast ? 9 + entryModeAdj :
+     isScalpMid  ? 8 + entryModeAdj :
+     isIntraday  ? 8 + entryModeAdj :
+     isSwing4h   ? 7 + entryModeAdj :
+     isDaily     ? 7 + entryModeAdj :
+     7 + entryModeAdj
+     : 8 + entryModeAdj
+
+entryBThreshold = useAutoProfile ?
+     isScalpFast ? 7 + entryModeAdj :
+     isScalpMid  ? 6 + entryModeAdj :
+     isIntraday  ? 6 + entryModeAdj :
+     isSwing4h   ? 5 + entryModeAdj :
+     isDaily     ? 5 + entryModeAdj :
+     5 + entryModeAdj
+     : 6 + entryModeAdj
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// BASIS-DATEN
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+src = hlc3
+
+mfi = ta.mfi(src, mfiLen)
+rsi = ta.rsi(close, rsiLen)
+
+emaFast = ta.ema(close, emaFastLen)
+emaSlow = ta.ema(close, emaSlowLen)
+
+trendUp   = emaFast > emaSlow and close > emaSlow
+trendDown = emaFast < emaSlow and close < emaSlow
+
+htfCloseLive = request.security(syminfo.tickerid, htfTf, close, barmerge.gaps_off, barmerge.lookahead_off)
+htfEmaLive   = request.security(syminfo.tickerid, htfTf, ta.ema(close, htfEmaLen), barmerge.gaps_off, barmerge.lookahead_off)
+
+htfCloseConfirmed = request.security(syminfo.tickerid, htfTf, close[1], barmerge.gaps_off, barmerge.lookahead_on)
+htfEmaConfirmed   = request.security(syminfo.tickerid, htfTf, ta.ema(close, htfEmaLen)[1], barmerge.gaps_off, barmerge.lookahead_on)
+
+htfClose = useConfirmedHTF ? htfCloseConfirmed : htfCloseLive
+htfEma   = useConfirmedHTF ? htfEmaConfirmed : htfEmaLive
+
+htfBull = htfClose > htfEma and htfEma >= htfEma[1]
+htfBear = htfClose < htfEma and htfEma <= htfEma[1]
+
+macro1CloseLive = request.security(macroSymbol1, macroTf, close, barmerge.gaps_off, barmerge.lookahead_off, true)
+macro1EmaLive   = request.security(macroSymbol1, macroTf, ta.ema(close, macroEmaLen), barmerge.gaps_off, barmerge.lookahead_off, true)
+macro2CloseLive = request.security(macroSymbol2, macroTf, close, barmerge.gaps_off, barmerge.lookahead_off, true)
+macro2EmaLive   = request.security(macroSymbol2, macroTf, ta.ema(close, macroEmaLen), barmerge.gaps_off, barmerge.lookahead_off, true)
+
+macro1CloseConfirmed = request.security(macroSymbol1, macroTf, close[1], barmerge.gaps_off, barmerge.lookahead_on, true)
+macro1EmaConfirmed   = request.security(macroSymbol1, macroTf, ta.ema(close, macroEmaLen)[1], barmerge.gaps_off, barmerge.lookahead_on, true)
+macro2CloseConfirmed = request.security(macroSymbol2, macroTf, close[1], barmerge.gaps_off, barmerge.lookahead_on, true)
+macro2EmaConfirmed   = request.security(macroSymbol2, macroTf, ta.ema(close, macroEmaLen)[1], barmerge.gaps_off, barmerge.lookahead_on, true)
+
+macro1Close = useConfirmedHTF ? macro1CloseConfirmed : macro1CloseLive
+macro1Ema   = useConfirmedHTF ? macro1EmaConfirmed : macro1EmaLive
+macro2Close = useConfirmedHTF ? macro2CloseConfirmed : macro2CloseLive
+macro2Ema   = useConfirmedHTF ? macro2EmaConfirmed : macro2EmaLive
+
+macro1Bull = not na(macro1Close) and not na(macro1Ema) and macro1Close > macro1Ema and macro1Ema >= macro1Ema[1]
+macro1Bear = not na(macro1Close) and not na(macro1Ema) and macro1Close < macro1Ema and macro1Ema <= macro1Ema[1]
+macro2Bull = not na(macro2Close) and not na(macro2Ema) and macro2Close > macro2Ema and macro2Ema >= macro2Ema[1]
+macro2Bear = not na(macro2Close) and not na(macro2Ema) and macro2Close < macro2Ema and macro2Ema <= macro2Ema[1]
+
+macroLongConfirmations = (macro1Bear ? 1 : 0) + (macro2Bear ? 1 : 0)
+macroShortConfirmations = (macro1Bull ? 1 : 0) + (macro2Bull ? 1 : 0)
+
+macroLongOk = macroLongConfirmations >= macroMinConfirm
+macroShortOk = macroShortConfirmations >= macroMinConfirm
+macroScoreOn = useMacroContext and macroMode == "Score"
+macroFilterOn = useMacroContext and macroMode == "Filter"
+longMacroOk = not macroFilterOn or macroLongOk
+shortMacroOk = not macroFilterOn or macroShortOk
+
+longBiasOk = switch biasMode
+    "Off"    => true
+    "Soft"   => trendUp or htfBull
+    "Strict" => trendUp and htfBull
+
+shortBiasOk = switch biasMode
+    "Off"    => true
+    "Soft"   => trendDown or htfBear
+    "Strict" => trendDown and htfBear
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// VWAP & BÄNDER
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+vwap = ta.vwap(src)
+dev  = ta.stdev(src - vwap, vwapDevLen)
+
+vwapUpper = vwap + dev * vwapDevMult
+vwapLower = vwap - dev * vwapDevMult
+
+vwapLongReclaim = ta.crossover(close, vwapLower) or ta.crossover(close, vwap)
+vwapShortReject = ta.crossunder(close, vwapUpper) or ta.crossunder(close, vwap)
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// VOLUMEN & KERZENREAKTION
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+volAvg   = ta.sma(volume, volLen)
+volSpike = volume > volAvg * volMult
+
+atr = ta.atr(atrLen)
+atrPct = close != 0.0 ? atr / close * 100.0 : 0.0
+[diPlus, diMinus, adx] = ta.dmi(adxLen, adxLen)
+
+adxOk = not useRegimeFilter or adx >= adxMin
+volatilityOk = not useVolatilityFilter or atrPct >= atrPctMin
+tradingHoursOk = not useSessionFilter or not na(time(timeframe.period, tradeSession))
+regimeOk = adxOk and volatilityOk and tradingHoursOk
+
+bullCandle = close > open and close > close[1]
+bearCandle = close < open and close < close[1]
+
+bullImpulse = volSpike and bullCandle
+bearImpulse = volSpike and bearCandle
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// VEKTOR-KERZEN
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+candleRange = high - low
+candleBody  = math.abs(close - open)
+bodyRatio   = candleRange > 0 ? candleBody / candleRange : 0.0
+
+vectorVolumeOk = volume > volAvg * vectorVolMult
+vectorRangeOk  = candleRange > atr * vectorAtrMult
+vectorBodyOk   = bodyRatio >= vectorBodyMin
+
+vectorCandle = vectorVolumeOk and vectorRangeOk and vectorBodyOk
+bullVector   = vectorCandle and close > open
+bearVector   = vectorCandle and close < open
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// ENTRY-TRIGGER: STRUKTUR, RECLAIM, KERZENREAKTION
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+prevStructureHigh = ta.highest(high, triggerLookback)[1]
+prevStructureLow  = ta.lowest(low, triggerLookback)[1]
+
+bullStructureBreak = close > prevStructureHigh
+bearStructureBreak = close < prevStructureLow
+
+bullEngulf = close > open and close[1] < open[1] and close >= open[1] and open <= close[1]
+bearEngulf = close < open and close[1] > open[1] and close <= open[1] and open >= close[1]
+
+bullEmaReclaim = close > emaFast and close[1] <= emaFast[1] and close > open
+bearEmaReject  = close < emaFast and close[1] >= emaFast[1] and close < open
+
+longTriggerCore =
+     bullStructureBreak or
+     vwapLongReclaim or
+     bullEmaReclaim or
+     bullEngulf or
+     bullImpulse or
+     (entryBoostFromVector and bullVector)
+
+shortTriggerCore =
+     bearStructureBreak or
+     vwapShortReject or
+     bearEmaReject or
+     bearEngulf or
+     bearImpulse or
+     (entryBoostFromVector and bearVector)
+
+longTriggerOk = not useTriggerFilter or longTriggerCore
+shortTriggerOk = not useTriggerFilter or shortTriggerCore
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// MONEYFLOW: CMF + OBV + MFI
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+mfMultiplier = high != low ? ((close - low) - (high - close)) / (high - low) : 0.0
+mfVolume     = mfMultiplier * volume
+cmf          = math.sum(mfVolume, cmfLen) / math.sum(volume, cmfLen)
+
+obvRaw       = ta.cum(math.sign(ta.change(close)) * volume)
+obvSmooth    = ta.ema(obvRaw, obvSmoothLen)
+
+obvRising    = obvSmooth > obvSmooth[1]
+obvFalling   = obvSmooth < obvSmooth[1]
+
+mfiRising    = mfi > mfi[1]
+mfiFalling   = mfi < mfi[1]
+
+moneyIn =
+     cmf > cmfThreshold and
+     obvRising and
+     mfiRising
+
+moneyOut =
+     cmf < -cmfThreshold and
+     obvFalling and
+     mfiFalling
+
+moneyflowState =
+     moneyIn ? "Money In" :
+     moneyOut ? "Money Out" :
+     "Neutral"
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// MFI / RSI UMKEHR
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+mfiTurnUp   = mfi[1] < mfiOS and mfi > mfi[1]
+mfiTurnDown = mfi[1] > mfiOB and mfi < mfi[1]
+
+rsiTurnUp   = rsi < rsiLongMax and rsi > rsi[1]
+rsiTurnDown = rsi > rsiShortMin and rsi < rsi[1]
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// MFI DIVERGENZEN
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+pricePL = ta.pivotlow(low, pivotL, pivotR)
+pricePH = ta.pivothigh(high, pivotL, pivotR)
+
+hasPL = not na(pricePL)
+hasPH = not na(pricePH)
+
+prevLowPrice = ta.valuewhen(hasPL, low[pivotR], 1)
+prevLowMfi   = ta.valuewhen(hasPL, mfi[pivotR], 1)
+
+prevHighPrice = ta.valuewhen(hasPH, high[pivotR], 1)
+prevHighMfi   = ta.valuewhen(hasPH, mfi[pivotR], 1)
+
+bullDiv = useDiv and hasPL and low[pivotR] < prevLowPrice and mfi[pivotR] > prevLowMfi
+bearDiv = useDiv and hasPH and high[pivotR] > prevHighPrice and mfi[pivotR] < prevHighMfi
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// SUPPORT & RESISTANCE ZONEN
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+var box[] supportBoxes = array.new_box()
+var box[] resistBoxes  = array.new_box()
+
+var label[] supportLabels = array.new_label()
+var label[] resistLabels  = array.new_label()
+
+srZoneHalf = atr * srAtrMult
+srTouchBuffer = atr * srTouchBufferMult
+
+f_addZone(_boxArr, _labelArr, _left, _top, _bottom, _txt, _bgColor, _borderColor, _labelColor) =>
+    box _b = box.new(
+         left=_left,
+         top=_top,
+         right=bar_index + srExtendBars,
+         bottom=_bottom,
+         xloc=xloc.bar_index,
+         bgcolor=_bgColor,
+         border_color=_borderColor
+     )
+
+    array.unshift(_boxArr, _b)
+
+    label _l = na
+    if showSRLabels
+        _l := label.new(
+             x=bar_index + labelOffset,
+             y=(_top + _bottom) / 2,
+             text=_txt,
+             xloc=xloc.bar_index,
+             yloc=yloc.price,
+             style=label.style_label_left,
+             color=_labelColor,
+             textcolor=color.white,
+             size=size.tiny
+         )
+
+    array.unshift(_labelArr, _l)
+
+    if array.size(_boxArr) > srMaxZones
+        box _oldBox = array.pop(_boxArr)
+        box.delete(_oldBox)
+
+        label _oldLabel = array.pop(_labelArr)
+        if not na(_oldLabel)
+            label.delete(_oldLabel)
+
+if showSRZones and hasPL
+    float sMid = low[pivotR]
+    float sTop = sMid + srZoneHalf[pivotR]
+    float sBot = sMid - srZoneHalf[pivotR]
+    int sLeft = bar_index - pivotR
+    f_addZone(supportBoxes, supportLabels, sLeft, sTop, sBot, "Support", color.new(color.lime, 86), color.new(color.lime, 35), color.new(color.green, 20))
+
+if showSRZones and hasPH
+    float rMid = high[pivotR]
+    float rTop = rMid + srZoneHalf[pivotR]
+    float rBot = rMid - srZoneHalf[pivotR]
+    int rLeft = bar_index - pivotR
+    f_addZone(resistBoxes, resistLabels, rLeft, rTop, rBot, "Resistance", color.new(color.red, 86), color.new(color.red, 35), color.new(color.red, 20))
+
+f_maintainZones(_boxArr, _labelArr, _isSupport) =>
+    if array.size(_boxArr) > 0
+        int _i = array.size(_boxArr) - 1
+        while _i >= 0
+            box _b = array.get(_boxArr, _i)
+            label _l = array.get(_labelArr, _i)
+
+            bool _broken = deleteBrokenZones and (_isSupport ? close < box.get_bottom(_b) : close > box.get_top(_b))
+
+            if _broken or not showSRZones
+                box.delete(_b)
+                array.remove(_boxArr, _i)
+
+                if not na(_l)
+                    label.delete(_l)
+                array.remove(_labelArr, _i)
+            else
+                box.set_right(_b, bar_index + srExtendBars)
+                if not na(_l) and barstate.islast
+                    label.set_x(_l, bar_index + labelOffset)
+                    label.set_y(_l, (box.get_top(_b) + box.get_bottom(_b)) / 2)
+            _i -= 1
+
+f_priceNearZones(_boxArr, _isSupport, _buffer) =>
+    bool _inside = false
+
+    if array.size(_boxArr) > 0
+        for i = 0 to array.size(_boxArr) - 1
+            box b = array.get(_boxArr, i)
+            float _top = box.get_top(b)
+            float _bottom = box.get_bottom(b)
+            bool _touch = _isSupport ? low <= _top + _buffer and close >= _bottom - _buffer : high >= _bottom - _buffer and close <= _top + _buffer
+            _inside := _inside or _touch
+
+    _inside
+
+f_maintainZones(supportBoxes, supportLabels, true)
+f_maintainZones(resistBoxes, resistLabels, false)
+
+inSupport = f_priceNearZones(supportBoxes, true, srTouchBuffer)
+inResistance = f_priceNearZones(resistBoxes, false, srTouchBuffer)
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// SCORE ENGINE
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+longScore =
+     (bullDiv ? 2 : 0) +
+     (mfiTurnUp ? 2 : 0) +
+     (rsiTurnUp ? 1 : 0) +
+     (vwapLongReclaim ? 1 : 0) +
+     (bullImpulse ? 1 : 0) +
+     (trendUp ? 1 : 0) +
+     (htfBull ? 1 : 0) +
+     (inSupport ? 1 : 0) +
+     (longTriggerCore ? 1 : 0) +
+     (moneyflowBoostScore and moneyIn ? 1 : 0) +
+     (macroScoreOn and macroLongOk ? 1 : 0)
+
+shortScore =
+     (bearDiv ? 2 : 0) +
+     (mfiTurnDown ? 2 : 0) +
+     (rsiTurnDown ? 1 : 0) +
+     (vwapShortReject ? 1 : 0) +
+     (bearImpulse ? 1 : 0) +
+     (trendDown ? 1 : 0) +
+     (htfBear ? 1 : 0) +
+     (inResistance ? 1 : 0) +
+     (shortTriggerCore ? 1 : 0) +
+     (moneyflowBoostScore and moneyOut ? 1 : 0) +
+     (macroScoreOn and macroShortOk ? 1 : 0)
+
+longRaw  = barstate.isconfirmed and regimeOk and longMacroOk and longTriggerOk and longBiasOk and longScore >= minScore
+shortRaw = barstate.isconfirmed and regimeOk and shortMacroOk and shortTriggerOk and shortBiasOk and shortScore >= minScore
+
+var int lastSignalBar = na
+cooldownOk = na(lastSignalBar) or bar_index - lastSignalBar > cooldown
+
+longSignal  = longRaw and cooldownOk
+shortSignal = shortRaw and cooldownOk
+
+if longSignal or shortSignal
+    lastSignalBar := bar_index
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// ENTRY QUALITÄT: A/B SETUPS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+longZoneOk =
+     entryBlockAgainstZone ? not inResistance : true
+
+shortZoneOk =
+     entryBlockAgainstZone ? not inSupport : true
+
+longEntryQualityScore =
+     (longSignal ? 2 : 0) +
+     (inSupport ? 2 : 0) +
+     (moneyIn ? 2 : 0) +
+     (bullDiv ? 2 : 0) +
+     (vwapLongReclaim ? 1 : 0) +
+     (trendUp ? 1 : 0) +
+     (htfBull ? 1 : 0) +
+     (bullImpulse ? 1 : 0) +
+     (entryBoostFromVector and bullVector ? 1 : 0) +
+     (longTriggerCore ? 1 : 0) +
+     (regimeOk ? 1 : 0) +
+     (macroScoreOn and macroLongOk ? 1 : 0) +
+     (longZoneOk ? 1 : 0)
+
+shortEntryQualityScore =
+     (shortSignal ? 2 : 0) +
+     (inResistance ? 2 : 0) +
+     (moneyOut ? 2 : 0) +
+     (bearDiv ? 2 : 0) +
+     (vwapShortReject ? 1 : 0) +
+     (trendDown ? 1 : 0) +
+     (htfBear ? 1 : 0) +
+     (bearImpulse ? 1 : 0) +
+     (entryBoostFromVector and bearVector ? 1 : 0) +
+     (shortTriggerCore ? 1 : 0) +
+     (regimeOk ? 1 : 0) +
+     (macroScoreOn and macroShortOk ? 1 : 0) +
+     (shortZoneOk ? 1 : 0)
+
+longEntryA =
+     showEntryQuality and
+     longSignal and
+     longZoneOk and
+     longEntryQualityScore >= entryAThreshold
+
+longEntryB =
+     showEntryQuality and
+     longSignal and
+     longZoneOk and
+     not longEntryA and
+     longEntryQualityScore >= entryBThreshold and
+     not showOnlyBestEntries
+
+shortEntryA =
+     showEntryQuality and
+     shortSignal and
+     shortZoneOk and
+     shortEntryQualityScore >= entryAThreshold
+
+shortEntryB =
+     showEntryQuality and
+     shortSignal and
+     shortZoneOk and
+     not shortEntryA and
+     shortEntryQualityScore >= entryBThreshold and
+     not showOnlyBestEntries
+
+waitState =
+     not tradingHoursOk ? "Session block" :
+     not volatilityOk ? "Volatilität niedrig" :
+     not adxOk ? "Regime block" :
+     macroFilterOn and not (macroLongOk or macroShortOk) ? "Makro block" :
+     useTriggerFilter and not (longTriggerCore or shortTriggerCore) ? "Trigger fehlt" :
+     "Warten"
+
+entryState =
+     longEntryA ? "Long A" :
+     longEntryB ? "Long B" :
+     shortEntryA ? "Short A" :
+     shortEntryB ? "Short B" :
+     waitState
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// ATR ENTRY / SL / TP LEVEL
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+var float activeEntry = na
+var float activeSL    = na
+var float activeTP1   = na
+var float activeTP2   = na
+var int activeSide    = 0
+
+longRiskSignal = riskFromQualityEntries ? (showEntryQuality ? (longEntryA or longEntryB) : longSignal) : longSignal
+shortRiskSignal = riskFromQualityEntries ? (showEntryQuality ? (shortEntryA or shortEntryB) : shortSignal) : shortSignal
+
+if longRiskSignal
+    activeEntry := close
+    activeSL    := close - atr * slMult
+    activeTP1   := close + atr * tp1Mult
+    activeTP2   := close + atr * tp2Mult
+    activeSide  := 1
+
+if shortRiskSignal
+    activeEntry := close
+    activeSL    := close + atr * slMult
+    activeTP1   := close - atr * tp1Mult
+    activeTP2   := close - atr * tp2Mult
+    activeSide  := -1
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// PLOTS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+plot(showEMAs ? emaFast : na, "EMA schnell", color=color.new(color.teal, 0))
+plot(showEMAs ? emaSlow : na, "EMA langsam", color=color.new(color.orange, 0))
+
+plot(vwap, "VWAP", color=color.new(color.blue, 0), linewidth=2)
+plot(vwapUpper, "VWAP Oberes Band", color=color.new(color.gray, 55))
+plot(vwapLower, "VWAP Unteres Band", color=color.new(color.gray, 55))
+
+plotshape(showLabels and longSignal and not (longEntryA or longEntryB), title="Long Signal", style=shape.labelup, location=location.belowbar, text="LONG\nScore", color=color.new(color.lime, 0), textcolor=color.black, size=size.small)
+plotshape(showLabels and shortSignal and not (shortEntryA or shortEntryB), title="Short Signal", style=shape.labeldown, location=location.abovebar, text="SHORT\nScore", color=color.new(color.red, 0), textcolor=color.white, size=size.small)
+
+plotshape(longEntryA, title="Long Entry A", style=shape.labelup, location=location.belowbar, text="LONG\nENTRY A", color=color.new(color.lime, 0), textcolor=color.black, size=size.normal)
+plotshape(longEntryB, title="Long Entry B", style=shape.labelup, location=location.belowbar, text="LONG\nENTRY B", color=color.new(color.green, 0), textcolor=color.white, size=size.small)
+plotshape(shortEntryA, title="Short Entry A", style=shape.labeldown, location=location.abovebar, text="SHORT\nENTRY A", color=color.new(color.red, 0), textcolor=color.white, size=size.normal)
+plotshape(shortEntryB, title="Short Entry B", style=shape.labeldown, location=location.abovebar, text="SHORT\nENTRY B", color=color.new(color.maroon, 0), textcolor=color.white, size=size.small)
+
+plotshape(useDiv and bullDiv, title="Bullische MFI Divergenz", style=shape.triangleup, location=location.belowbar, offset=-pivotR, color=color.new(color.lime, 0), size=size.tiny, text="MFI Div")
+plotshape(useDiv and bearDiv, title="Bärische MFI Divergenz", style=shape.triangledown, location=location.abovebar, offset=-pivotR, color=color.new(color.red, 0), size=size.tiny, text="MFI Div")
+
+plot(showRiskLines and not na(activeEntry) ? activeEntry : na, "Aktiver Entry", color=color.new(color.white, 0), style=plot.style_linebr, linewidth=2)
+plot(showRiskLines and not na(activeSL) ? activeSL : na, "Aktiver SL", color=color.new(color.red, 0), style=plot.style_linebr, linewidth=2)
+plot(showRiskLines and not na(activeTP1) ? activeTP1 : na, "Aktiver TP1", color=color.new(color.lime, 0), style=plot.style_linebr)
+plot(showRiskLines and not na(activeTP2) ? activeTP2 : na, "Aktiver TP2", color=color.new(color.green, 0), style=plot.style_linebr)
+
+bgcolor(longSignal ? color.new(color.lime, 86) : na)
+bgcolor(shortSignal ? color.new(color.red, 86) : na)
+
+bgcolor(showMoneyflowBg and moneyIn ? color.new(color.lime, 92) : na)
+bgcolor(showMoneyflowBg and moneyOut ? color.new(color.red, 92) : na)
+
+barcolor(showVectorCandles and vectorCandle ? color.new(color.purple, 0) : na)
+
+plotshape(showVectorMarks and bullVector, title="Bullische Vektor-Kerze", style=shape.circle, location=location.belowbar, color=color.new(color.purple, 0), size=size.tiny, text="V")
+plotshape(showVectorMarks and bearVector, title="Bärische Vektor-Kerze", style=shape.circle, location=location.abovebar, color=color.new(color.purple, 0), size=size.tiny, text="V")
+
+plotshape(showMoneyflowMarks and moneyIn, title="Moneyflow In", style=shape.labelup, location=location.belowbar, text="MF IN", color=color.new(color.lime, 0), textcolor=color.black, size=size.tiny)
+plotshape(showMoneyflowMarks and moneyOut, title="Moneyflow Out", style=shape.labeldown, location=location.abovebar, text="MF OUT", color=color.new(color.red, 0), textcolor=color.white, size=size.tiny)
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// KLEINE BESCHRIFTUNGEN AN DEN LINIEN
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+f_lineLabel(_oldLabel, _y, _txt, _bgColor, _textColor, _show) =>
+    if not na(_oldLabel)
+        label.delete(_oldLabel)
+
+    label _newLabel = na
+
+    if _show and barstate.islast and not na(_y)
+        _newLabel := label.new(
+             x=bar_index + labelOffset,
+             y=_y,
+             text=_txt,
+             xloc=xloc.bar_index,
+             yloc=yloc.price,
+             style=label.style_label_left,
+             color=_bgColor,
+             textcolor=_textColor,
+             size=size.tiny
+         )
+
+    _newLabel
+
+var label lblEmaFast   = na
+var label lblEmaSlow   = na
+var label lblVWAP      = na
+var label lblVWAPUpper = na
+var label lblVWAPLower = na
+var label lblEntry     = na
+var label lblSL        = na
+var label lblTP1       = na
+var label lblTP2       = na
+
+lblEmaFast   := f_lineLabel(lblEmaFast, emaFast, str.tostring(emaFastLen) + "er EMA", color.new(color.teal, 0), color.white, showLineNames and showEMAs)
+lblEmaSlow   := f_lineLabel(lblEmaSlow, emaSlow, str.tostring(emaSlowLen) + "er EMA", color.new(color.orange, 0), color.black, showLineNames and showEMAs)
+
+lblVWAP      := f_lineLabel(lblVWAP, vwap, "VWAP", color.new(color.blue, 0), color.white, showLineNames)
+lblVWAPUpper := f_lineLabel(lblVWAPUpper, vwapUpper, "VWAP Upper", color.new(color.gray, 35), color.white, showLineNames)
+lblVWAPLower := f_lineLabel(lblVWAPLower, vwapLower, "VWAP Lower", color.new(color.gray, 35), color.white, showLineNames)
+
+lblEntry := f_lineLabel(lblEntry, activeEntry, "Entry", color.new(color.black, 0), color.white, showLineNames and showRiskLines and not na(activeEntry))
+lblSL    := f_lineLabel(lblSL, activeSL, "SL", color.new(color.red, 0), color.white, showLineNames and showRiskLines and not na(activeSL))
+lblTP1   := f_lineLabel(lblTP1, activeTP1, "TP1", color.new(color.lime, 0), color.black, showLineNames and showRiskLines and not na(activeTP1))
+lblTP2   := f_lineLabel(lblTP2, activeTP2, "TP2", color.new(color.green, 0), color.white, showLineNames and showRiskLines and not na(activeTP2))
+
+var label lblDiagnostics = na
+
+if not na(lblDiagnostics)
+    label.delete(lblDiagnostics)
+
+if showDiagnostics and barstate.islast
+    string diagText = "SG Pro läuft\nProfil: " + profileName + "\nEMAs: " + (showEMAs ? "an" : "aus") + " | VWAP: an\nS/R: " + str.tostring(array.size(supportBoxes)) + " Support / " + str.tostring(array.size(resistBoxes)) + " Resistance"
+    lblDiagnostics := label.new(
+         x=bar_index,
+         y=high + atr * 1.5,
+         text=diagText,
+         xloc=xloc.bar_index,
+         yloc=yloc.price,
+         style=label.style_label_down,
+         color=color.new(color.yellow, 0),
+         textcolor=color.black,
+         size=size.small
+     )
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// DASHBOARD
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+var table dash = table.new(position.top_right, 2, 21, border_width=1)
+
+if showTable and barstate.islast
+    table.cell(dash, 0, 0, "SG AutoTF Pro", text_color=color.white, bgcolor=color.new(color.black, 0))
+    table.cell(dash, 1, 0, syminfo.ticker, text_color=color.white, bgcolor=color.new(color.black, 0))
+
+    table.cell(dash, 0, 1, "Profil", text_color=color.white)
+    table.cell(dash, 1, 1, profileName, text_color=color.yellow)
+
+    table.cell(dash, 0, 2, "EMA / HTF", text_color=color.white)
+    table.cell(dash, 1, 2, str.tostring(emaFastLen) + "/" + str.tostring(emaSlowLen) + " | " + htfTf, text_color=color.yellow)
+
+    table.cell(dash, 0, 3, "Long Score", text_color=color.white)
+    table.cell(dash, 1, 3, str.tostring(longScore) + " / " + str.tostring(minScore), text_color=longScore >= minScore ? color.lime : color.gray)
+
+    table.cell(dash, 0, 4, "Short Score", text_color=color.white)
+    table.cell(dash, 1, 4, str.tostring(shortScore) + " / " + str.tostring(minScore), text_color=shortScore >= minScore ? color.red : color.gray)
+
+    table.cell(dash, 0, 5, "MFI", text_color=color.white)
+    table.cell(dash, 1, 5, str.tostring(mfi, "#.0"), text_color=mfi < mfiOS ? color.lime : mfi > mfiOB ? color.red : color.white)
+
+    table.cell(dash, 0, 6, "RSI", text_color=color.white)
+    table.cell(dash, 1, 6, str.tostring(rsi, "#.0"), text_color=color.white)
+
+    table.cell(dash, 0, 7, "Trend", text_color=color.white)
+    table.cell(dash, 1, 7, trendUp ? "Bull" : trendDown ? "Bear" : "Neutral", text_color=trendUp ? color.lime : trendDown ? color.red : color.gray)
+
+    table.cell(dash, 0, 8, "HTF Bias", text_color=color.white)
+    table.cell(dash, 1, 8, htfBull ? "Bull" : htfBear ? "Bear" : "Neutral", text_color=htfBull ? color.lime : htfBear ? color.red : color.gray)
+
+    table.cell(dash, 0, 9, "Vol Spike", text_color=color.white)
+    table.cell(dash, 1, 9, volSpike ? "Ja" : "Nein", text_color=volSpike ? color.yellow : color.gray)
+
+    table.cell(dash, 0, 10, "Vektor", text_color=color.white)
+    table.cell(dash, 1, 10, vectorCandle ? bullVector ? "Bull" : bearVector ? "Bear" : "Ja" : "Nein", text_color=vectorCandle ? color.purple : color.gray)
+
+    table.cell(dash, 0, 11, "Support", text_color=color.white)
+    table.cell(dash, 1, 11, inSupport ? "Im Bereich" : "Nein", text_color=inSupport ? color.lime : color.gray)
+
+    table.cell(dash, 0, 12, "Resistance", text_color=color.white)
+    table.cell(dash, 1, 12, inResistance ? "Im Bereich" : "Nein", text_color=inResistance ? color.red : color.gray)
+
+    table.cell(dash, 0, 13, "Moneyflow", text_color=color.white)
+    table.cell(dash, 1, 13, moneyflowState, text_color=moneyIn ? color.lime : moneyOut ? color.red : color.gray)
+
+    table.cell(dash, 0, 14, "CMF", text_color=color.white)
+    table.cell(dash, 1, 14, str.tostring(cmf, "#.###"), text_color=cmf > cmfThreshold ? color.lime : cmf < -cmfThreshold ? color.red : color.gray)
+
+    table.cell(dash, 0, 15, "Regime", text_color=color.white)
+    table.cell(dash, 1, 15, (regimeOk ? "OK" : "Block") + " ADX " + str.tostring(adx, "#.0") + " ATR " + str.tostring(atrPct, "#.##") + "%", text_color=regimeOk ? color.lime : color.red)
+
+    table.cell(dash, 0, 16, "Trigger", text_color=color.white)
+    table.cell(dash, 1, 16, longTriggerCore ? "Long" : shortTriggerCore ? "Short" : "Nein", text_color=longTriggerCore ? color.lime : shortTriggerCore ? color.red : color.gray)
+
+    table.cell(dash, 0, 17, "Makro", text_color=color.white)
+    table.cell(dash, 1, 17, useMacroContext ? (macroLongOk ? "Long " : macroShortOk ? "Short " : "Neutral ") + str.tostring(macroLongConfirmations) + "/" + str.tostring(macroShortConfirmations) : "Aus", text_color=not useMacroContext ? color.gray : macroLongOk ? color.lime : macroShortOk ? color.red : color.gray)
+
+    table.cell(dash, 0, 18, "HTF Kerze", text_color=color.white)
+    table.cell(dash, 1, 18, useConfirmedHTF ? "Geschlossen" : "Live", text_color=useConfirmedHTF ? color.lime : color.yellow)
+
+    table.cell(dash, 0, 19, "Entry", text_color=color.white)
+    table.cell(dash, 1, 19, entryState, text_color=longEntryA or longEntryB ? color.lime : shortEntryA or shortEntryB ? color.red : color.gray)
+
+    table.cell(dash, 0, 20, "Entry Score", text_color=color.white)
+    table.cell(dash, 1, 20, longSignal ? str.tostring(longEntryQualityScore) + " / " + str.tostring(entryAThreshold) : shortSignal ? str.tostring(shortEntryQualityScore) + " / " + str.tostring(entryAThreshold) : "-", text_color=longEntryA or longEntryB ? color.lime : shortEntryA or shortEntryB ? color.red : color.gray)
+
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// ALERTS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+alertcondition(longSignal, title="SG Pro Long Signal", message="SG AutoTF Pro: LONG Signal auf {{ticker}} @ {{close}}")
+alertcondition(shortSignal, title="SG Pro Short Signal", message="SG AutoTF Pro: SHORT Signal auf {{ticker}} @ {{close}}")
+
+alertcondition(longEntryA or longEntryB, title="SG Pro Long Quality Entry", message="SG AutoTF Pro: LONG Quality Entry auf {{ticker}} @ {{close}}")
+alertcondition(shortEntryA or shortEntryB, title="SG Pro Short Quality Entry", message="SG AutoTF Pro: SHORT Quality Entry auf {{ticker}} @ {{close}}")
+
+alertcondition(longEntryA, title="Long Entry A", message="Sehr gutes LONG Entry A auf {{ticker}} @ {{close}}")
+alertcondition(longEntryB, title="Long Entry B", message="Gutes LONG Entry B auf {{ticker}} @ {{close}}")
+alertcondition(shortEntryA, title="Short Entry A", message="Sehr gutes SHORT Entry A auf {{ticker}} @ {{close}}")
+alertcondition(shortEntryB, title="Short Entry B", message="Gutes SHORT Entry B auf {{ticker}} @ {{close}}")
+
+alertcondition(bullDiv, title="Bullische MFI Divergenz", message="Bullische MFI Divergenz auf {{ticker}}")
+alertcondition(bearDiv, title="Bärische MFI Divergenz", message="Bärische MFI Divergenz auf {{ticker}}")
+
+alertcondition(vectorCandle, title="Vektor-Kerze erkannt", message="Vektor-Kerze auf {{ticker}} @ {{close}}")
+alertcondition(bullVector, title="Bullische Vektor-Kerze", message="Bullische Vektor-Kerze auf {{ticker}} @ {{close}}")
+alertcondition(bearVector, title="Bärische Vektor-Kerze", message="Bärische Vektor-Kerze auf {{ticker}} @ {{close}}")
+
+alertcondition(inSupport, title="Preis in Support-Zone", message="{{ticker}} befindet sich in einer Support-Zone @ {{close}}")
+alertcondition(inResistance, title="Preis in Resistance-Zone", message="{{ticker}} befindet sich in einer Resistance-Zone @ {{close}}")
+
+alertcondition(moneyIn, title="Moneyflow In", message="Moneyflow IN auf {{ticker}} @ {{close}}")
+alertcondition(moneyOut, title="Moneyflow Out", message="Moneyflow OUT auf {{ticker}} @ {{close}}")
+
+// END SG BTC/GOLD AUTOTF SCALPER PRO
