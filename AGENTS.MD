@@ -35,6 +35,20 @@ Clean-Version:
 - Bias-Filter steht standardmäßig auf `Strict`, um Signale gegen den Haupttrend zu reduzieren.
 - VWAP wird immer angezeigt, um frühere `showVWAP`-Fehler zu vermeiden.
 
+MCP-Konfiguration:
+- `pinescript-docs` ist in `/Users/stefan/.codex/config.toml` konfiguriert:
+  - `command = "uvx"`
+  - `args = ["pinescript-mcp"]`
+  - Geprüfter Stand: `pinescript-mcp 0.7.5`, lokal startbar.
+  - Zweck: Pine Script v6 Doku/Lookup, z.B. `validate_function`, `get_functions`, `resolve_topic`, `search_docs`, `get_doc`, `get_section`.
+  - Wichtig: kein echter TradingView-Compiler/Linter, aber hilfreich für v6-Funktionsnamen und bekannte Fallen wie `ta.adx` -> `ta.dmi(...)`.
+- `tradingview` ist in `/Users/stefan/.codex/config.toml` konfiguriert:
+  - `command = "uvx"`
+  - `args = ["--from", "tradingview-mcp-server", "tradingview-mcp"]`
+  - Geprüfter Stand: `tradingview-mcp-server 0.7.1`, lokal startbar.
+  - Zweck: TradingView-Screener/Analyse-Tools wie `top_gainers`, `top_losers`, `bollinger_scan`, `rating_filter`, `coin_analysis`, Volume-Scanner, Multi-Timeframe-Analyse, Backtests, Yahoo-Preisabfragen und Market-Snapshot.
+- Hinweis: In einer laufenden Codex-Session können diese MCPs trotz Installation nicht sofort als direkte `mcp__...` Tools sichtbar sein. Wenn sie fehlen, zuerst `tool_search` prüfen; falls nötig Codex/MCP-Session neu laden. Die lokalen Startbefehle wurden bereits erfolgreich über `uvx` geprüft.
+
 Wichtige Arbeitsregel:
 Keine großen Umbauten mehr ohne zuerst Stabilität zu prüfen. Erst kleine, nachvollziehbare Änderungen machen. Nach jeder Änderung Pine-spezifisch auf undeclared identifiers, vollständige Datei, vorhandene plots/alerts und Endmarker prüfen.
 
